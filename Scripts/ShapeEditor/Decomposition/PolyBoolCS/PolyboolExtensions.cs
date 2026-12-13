@@ -47,10 +47,14 @@ namespace AeternumGames.ShapeEditor
             // add all regions to the root
             for (var i = 0; i < poly.regions.Count; i++)
             {
-                var region = poly.regions[i];
-                if (region.Count < 3) // regions must have at least 3 points (sanity check)
-                    continue;
-                addChild(roots, region);
+                // a region can touch itself at a single point (e.g. a t-junction where a vertex lies
+                // on another edge), which decomposition algorithms cannot handle, so split it there.
+                foreach (var region in SplitAtSingularities(poly.regions[i]))
+                {
+                    if (region.Count < 3) // regions must have at least 3 points (sanity check)
+                        continue;
+                    addChild(roots, region);
+                }
             }
 
             // with our heirarchy, we can distinguish between exterior borders, and interior holes
@@ -78,6 +82,57 @@ namespace AeternumGames.ShapeEditor
             }
 
             return sePolys;
+        }
+
+        /// <summary>
+        /// Splits a region that visits the same point more than once (an infinitely thin
+        /// connection, as produced by polybool for t-junctions) into separate simple loops.
+        /// </summary>
+        /// <param name="region">The region to be split.</param>
+        /// <returns>The simple loops, in their original winding order.</returns>
+        public static List<Region> SplitAtSingularities(Region region)
+        {
+            var results = new List<Region>();
+            var path = new Region();
+            for (int i = 0; i < region.Count; i++)
+            {
+                var point = region[i];
+
+                // when we arrive at a point that is already on the path, the points since then
+                // form a closed loop that only touches the rest of the region at this point.
+                var index = -1;
+                for (int j = 0; j < path.Count; j++)
+                {
+                    if (Epsilon.pointsSame(path[j], point))
+                    {
+                        index = j;
+                        break;
+                    }
+                }
+
+                if (index == -1)
+                {
+                    path.Add(point);
+                    continue;
+                }
+
+                var loop = new Region();
+                for (int j = index; j < path.Count; j++)
+                    loop.Add(path[j]);
+                if (loop.Count >= 3)
+                    results.Add(loop);
+
+                // continue the path from the shared point.
+                path.RemoveRange(index + 1, path.Count - index - 1);
+            }
+
+            // the region is closed, so the last point connects back to the first one.
+            if (path.Count > 1 && Epsilon.pointsSame(path[path.Count - 1], path[0]))
+                path.RemoveAt(path.Count - 1);
+            if (path.Count >= 3)
+                results.Add(path);
+
+            return results;
         }
 
         // test if r1 is inside r2
